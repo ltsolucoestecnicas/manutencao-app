@@ -1,21 +1,11 @@
 import { redirect } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
+import { getContexto } from "@/lib/context";
 
-// Encaminha cada pessoa para a sua área, conforme o perfil.
+// Encaminha cada pessoa para a sua área.
 export default async function Ir() {
-  const supabase = createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) redirect("/entrar?next=/ir");
-
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", user.id)
-    .maybeSingle();
-
-  if (profile?.role === "admin") redirect("/admin");
-  if (profile?.role === "professional") redirect("/profissional");
-  redirect("/cliente");
+  const ctx = await getContexto();
+  if (!ctx) redirect("/entrar?next=/ir");
+  if (ctx.admin) redirect("/admin");
+  if (ctx.vinculos.length > 0) redirect("/app");
+  redirect("/app/nova-empresa");
 }

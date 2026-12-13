@@ -1,48 +1,48 @@
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { SUPABASE_URL, SUPABASE_KEY } from "@/lib/supabase/env";
 
 type CookieToSet = { name: string; value: string; options: CookieOptions };
 
-// Área -> perfis que podem entrar. A checagem de verdade também está no banco (RLS).
-const AREAS: Record<string, string[]> = {
-  "/cliente": ["client"],
-  "/profissional": ["professional"],
-  "/admin": ["admin"],
-};
-const HOME: Record<string, string> = {
-  client: "/cliente",
-  professional: "/profissional",
-  admin: "/admin",
-};
+// Áreas que exigem login. A segurança de verdade está no banco (RLS);
+// aqui só evitamos mostrar telas a quem não pode ver.
+const PROTEGIDAS = ["/app", "/admin"];
+// Rotas do modelo antigo (marketplace): mandam para a área certa.
+const LEGADAS = ["/cliente", "/profissional"];
+
+const dentro = (path: string, base: string) => path === base || path.startsWith(base + "/");
 
 export async function middleware(request: NextRequest) {
   let response = NextResponse.next({ request });
 
-  const supabase = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    {
-      cookies: {
-        getAll() {
-          return request.cookies.getAll();
-        },
-        setAll(list: CookieToSet[]) {
-          list.forEach(({ name, value }) => request.cookies.set(name, value));
-          response = NextResponse.next({ request });
-          list.forEach(({ name, value, options }) => response.cookies.set(name, value, options));
-        },
+  const supabase = createServerClient(SUPABASE_URL, SUPABASE_KEY, {
+    cookies: {
+      getAll() {
+        return request.cookies.getAll();
       },
-    }
-  );
+      setAll(list: CookieToSet[]) {
+        list.forEach(({ name, value }) => request.cookies.set(name, value));
+        response = NextResponse.next({ request });
+        list.forEach(({ name, value, options }) => response.cookies.set(name, value, options));
+      },
+    },
+  });
+
+  const path = request.nextUrl.pathname;
+
+  if (LEGADAS.some((a) => dentro(path, a))) {
+    const url = request.nextUrl.clone();
+    url.pathname = "/ir";
+    url.search = "";
+    return NextResponse.redirect(url);
+  }
+
+  if (!PROTEGIDAS.some((a) => dentro(path, a))) return response;
 
   // getUser() valida o token no servidor do Supabase (mais seguro que getSession)
   const {
     data: { user },
   } = await supabase.auth.getUser();
-
-  const path = request.nextUrl.pathname;
-  const area = Object.keys(AREAS).find((a) => path === a || path.startsWith(a + "/"));
-  if (!area) return response;
 
   if (!user) {
     const url = request.nextUrl.clone();
@@ -51,17 +51,18 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(url);
   }
 
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("role, status")
-    .eq("id", user.id)
-    .maybeSingle();
-
-  if (!profile || profile.status !== "active" || !AREAS[area].includes(profile.role)) {
-    const url = request.nextUrl.clone();
-    url.pathname = profile && profile.status === "active" ? HOME[profile.role] ?? "/" : "/entrar";
-    url.search = "";
-    return NextResponse.redirect(url);
+  if (dentro(path, "/admin")) {
+    const { data: admin } = await supabase
+      .from("platform_admins")
+      .select("user_id")
+      .eq("user_id", user.id)
+      .maybeSingle();
+    if (!admin) {
+      const url = request.nextUrl.clone();
+      url.pathname = "/ir";
+      url.search = "";
+      return NextResponse.redirect(url);
+    }
   }
 
   return response;
