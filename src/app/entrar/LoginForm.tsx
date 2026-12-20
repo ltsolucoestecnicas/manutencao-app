@@ -7,6 +7,42 @@ import { safeNext } from "@/lib/safe-next";
 
 type Mode = "entrar" | "criar" | "recuperar";
 
+type ErroAuth = { code?: string; status?: number; message?: string; name?: string };
+
+// Traduz o motivo real do erro, em vez de sempre dizer "senha incorreta".
+function explicar(err: ErroAuth, acao: Mode): string {
+  const code = err.code ?? "";
+  const sufixo = ` (código: ${code || err.status || err.name || "desconhecido"})`;
+  switch (code) {
+    case "invalid_credentials":
+      return "E-mail ou senha incorretos. Confira e tente de novo.";
+    case "email_not_confirmed":
+      return "Seu e-mail ainda não foi confirmado. Abra o link que enviamos para você.";
+    case "over_request_rate_limit":
+    case "over_email_send_rate_limit":
+      return "Muitas tentativas em pouco tempo. Aguarde alguns minutos e tente de novo.";
+    case "user_banned":
+      return "Esta conta está bloqueada. Fale com o suporte.";
+    case "weak_password":
+      return "Escolha uma senha mais forte (mínimo 8 caracteres, misturando letras e números).";
+    case "user_already_exists":
+    case "email_exists":
+      return "Já existe uma conta com este e-mail. Tente entrar ou recuperar a senha.";
+    case "signup_disabled":
+      return "Novos cadastros estão desativados no momento.";
+    case "validation_failed":
+      return "Confira o e-mail digitado.";
+  }
+  if (err.status === 0 || err.name === "AuthRetryableFetchError") {
+    return "Não conseguimos falar com o servidor. Verifique sua internet e tente de novo." + sufixo;
+  }
+  if (err.status === 401 || err.status === 403 || /api key|jwt/i.test(err.message ?? "")) {
+    return "Falha de configuração do site (chave de acesso). Avise o suporte." + sufixo;
+  }
+  const o = acao === "entrar" ? "entrar" : acao === "criar" ? "criar a conta" : "enviar o e-mail";
+  return `Não foi possível ${o} agora. Tente novamente.` + sufixo;
+}
+
 export default function LoginForm({ googleEnabled, next }: { googleEnabled: boolean; next: string }) {
   const router = useRouter();
   const [mode, setMode] = useState<Mode>("entrar");
@@ -29,7 +65,7 @@ export default function LoginForm({ googleEnabled, next }: { googleEnabled: bool
       if (mode === "entrar") {
         const { error: err } = await supabase.auth.signInWithPassword({ email, password });
         if (err) {
-          setError("E-mail ou senha incorretos. Confira e tente de novo.");
+          setError(explicar(err, "entrar"));
           return;
         }
         router.refresh();
@@ -46,7 +82,7 @@ export default function LoginForm({ googleEnabled, next }: { googleEnabled: bool
           },
         });
         if (err) {
-          setError("Não foi possível criar a conta. Verifique os dados ou tente entrar.");
+          setError(explicar(err, "criar"));
           return;
         }
         if (data.session) {
@@ -60,7 +96,7 @@ export default function LoginForm({ googleEnabled, next }: { googleEnabled: bool
           redirectTo: `${window.location.origin}/definir-senha`,
         });
         if (err) {
-          setError("Não foi possível enviar o e-mail agora. Tente novamente.");
+          setError(explicar(err, "recuperar"));
           return;
         }
         // Mesma mensagem exista ou não a conta (não revela quem é cliente)
@@ -80,7 +116,7 @@ export default function LoginForm({ googleEnabled, next }: { googleEnabled: bool
       provider: "google",
       options: { redirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(safeNext(next))}` },
     });
-    if (err) setError("Não foi possível entrar com o Google agora.");
+    if (err) setError("Não foi possível entrar com o Google agora. Verifique se o Google está ativado no Supabase.");
   }
 
   return (

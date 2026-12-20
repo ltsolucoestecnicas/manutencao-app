@@ -8,9 +8,13 @@ export async function getFlags(): Promise<Flags> {
   try {
     const supabase = createClient();
     const { data, error } = await supabase.from("feature_flags").select("key, enabled");
-    if (error || !data) return fallback;
+    if (error || !data) {
+      console.error("[getFlags] falha ao ler feature_flags:", error?.code, error?.message);
+      return fallback;
+    }
     return Object.fromEntries(data.map((f) => [f.key, f.enabled]));
-  } catch {
+  } catch (e) {
+    console.error("[getFlags] erro inesperado:", e instanceof Error ? e.message : e);
     return fallback;
   }
 }
